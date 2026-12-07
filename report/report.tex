@@ -1,0 +1,371 @@
+% ECE661 final report. Build:  cd report && tectonic report.tex
+\documentclass{article}
+\PassOptionsToPackage{numbers,compress}{natbib}
+\usepackage[preprint]{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath,amsfonts}
+\usepackage{microtype}
+\usepackage{graphicx}
+\graphicspath{{../results/figures/}}
+
+\title{Tiny Language Models: Transformer, Looped and\\Masked-Diffusion LMs at 33M Parameters}
+
+\author{
+  Thomas Tang \qquad Michael Wang \\[2pt]
+  ECE 661, Fall 2026, Duke University (Project Group 24, Topic 9)
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+TinyStories showed that transformers with 1--33M parameters can write coherent children's stories, but
+all of its models are left-to-right transformers. We train four models at the size of TinyStories-33M
+under one recipe and change one thing at a time: how text is generated (left to right or masked
+diffusion) and how depth is obtained (four blocks, or the same four blocks applied twice). We evaluate
+them with the seven released TinyStories checkpoints on six benchmarks, on the TinyStories completion
+tests and on its memorization analysis, and we place all of them on one MMLU scale next to two Gemini
+models. Our baseline transformer reaches the level of TinyStories-33M (validation loss 1.36 against
+1.46 on the same batches; BLiMP 62.4 against 64.3). Looping the blocks twice lowers the loss to 1.33
+and raises BLiMP to 63.4 for 1.45 times the compute. Masked diffusion is clearly behind at this size:
+BLiMP 55.8 and 2 of 24 judged completions correct, against 11 for the baseline. Every model trained
+on TinyStories is at chance on MMLU (23--25\%), while Gemini reaches 94--95\%.
+\end{abstract}
+
+\section{Introduction}
+
+Language models usually have billions of parameters. TinyStories~\cite{tinystories} showed that this is
+not needed for fluent text: transformers with 1--33M parameters, trained on short stories written with
+a small child's vocabulary, produce coherent stories. That makes TinyStories a cheap test bed, since a
+33M model trains on the whole corpus in well under an hour on one accelerator.
+
+The TinyStories paper varies only the depth and width of a left-to-right transformer. Two other
+designs have drawn attention since. Masked diffusion language models~\cite{mdlm,llada} generate text by
+filling in masked tokens over several steps instead of one token at a time. Looped
+transformers~\cite{universal,looped} apply the same blocks several times, so depth grows without new
+parameters. Both have mostly been studied at hundreds of millions of parameters or more. Our question
+is whether either of them helps at 33M parameters.
+
+Our contributions are:
+\begin{itemize}
+  \item A controlled $2\times 2$ comparison at the size of TinyStories-33M: \{left-to-right, masked
+        diffusion\} $\times$ \{four blocks, four blocks applied twice\}. The four models share the data,
+        tokenizer, parameter count, training recipe and 500M-token budget.
+  \item One JAX/Flax codebase in which the model type is a configuration switch. Each model trains in
+        17--33 minutes on one Cloud TPU v6e chip.
+  \item One evaluation for all models: six benchmarks through \texttt{lm-evaluation-harness}~\cite{harness},
+        with our models seeing the same prompts as the released checkpoints, and MMLU for two Gemini
+        models as a frontier reference.
+  \item A replication of the TinyStories completion tests (Figs.~9--11 of the paper) and memorization
+        analysis (Figs.~14--17), extended to our four models, and a demo that shows stories from all
+        thirteen models side by side.
+\end{itemize}
+
+\section{Related work}
+
+\paragraph{Small language models.} TinyStories~\cite{tinystories} released the dataset and checkpoints
+from 1M to 33M parameters that we use as reference models. Its authors' later work carried the
+synthetic-data idea to 1--4B models~\cite{phi1}. MobileLLM~\cite{mobilellm} showed that below one
+billion parameters, architecture choices such as depth and weight sharing matter.
+
+\paragraph{Masked diffusion language models.} MDLM~\cite{mdlm} trains a bidirectional transformer to
+recover randomly masked tokens with a simple weighted cross-entropy that upper-bounds the negative
+log-likelihood. LLaDA~\cite{llada} scales this objective to billions of parameters, samples by
+re-masking low-confidence predictions, and scores multiple-choice answers with a Monte-Carlo estimate
+of the likelihood bound. We use the MDLM objective and LLaDA's sampler and scoring rule.
+
+\paragraph{Looped transformers.} Universal Transformers~\cite{universal} share one block across depth.
+Recent work argues that looping a small stack recovers much of the benefit of depth on reasoning
+tasks~\cite{looped}. We test the simplest version: the whole stack applied twice.
+
+\paragraph{Benchmarks.} MMLU~\cite{mmlu} measures knowledge in 57 subjects and is standard for large
+models. BLiMP~\cite{blimp} tests grammar with minimal sentence pairs and needs no world knowledge,
+which makes it suitable for tiny models.
+
+\section{Method}
+
+\subsection{One model, two switches}
+
+All four models are the same network with one or two configuration fields changed
+(Table~\ref{tab:models}). The blocks are LLaMA-style: pre-normalization with RMSNorm, rotary position
+embeddings and a SwiGLU feed-forward layer. We use width 768, 4 blocks, 12 heads and a SwiGLU hidden
+width of 2048, which has the same weight count as the GELU feed-forward layer of width 3072 in
+TinyStories-33M. This gives 28.3M non-embedding parameters. The output head is tied to the token
+embedding. The tokenizer is GPT-2 BPE, the one used by the TinyStories checkpoints, and the context
+length is 512.
+
+\paragraph{Loop.} The stack of four blocks is applied \texttt{loop} times with shared weights. With
+$\texttt{loop}=2$ a token passes through eight blocks, but the model has the parameters of four. We
+report compute as forward-plus-backward FLOPs per token, counting each pass.
+
+\paragraph{Objective.} The left-to-right models use a causal mask and the next-token cross-entropy.
+The diffusion models use bidirectional attention and the MDLM objective. For a sequence $x$ of length
+$L$ we draw $t\sim U(0,1)$, replace each token independently with a mask token with probability $t$ to
+get $x_t$, and minimize
+\begin{equation}
+  \mathcal{L} = \mathbb{E}_{t,\,x_t}\Big[\frac{1}{t\,L}\sum_{i:\,x_t^i=\text{mask}} -\log p_\theta(x^i \mid x_t)\Big],
+\end{equation}
+which is an upper bound on the negative log-likelihood per token, so it can be compared with the
+left-to-right loss. The mask token is one extra id past the vocabulary. All four models have this
+extra embedding row so that their sizes match, and the mask is never predicted.
+
+\paragraph{Generation and scoring.} Left-to-right models generate one token at a time. Diffusion
+models start from a fully masked continuation and, at each of 64 steps, commit the most confident
+predictions and keep the rest masked (LLaDA's low-confidence remasking). For benchmarks, a
+left-to-right model scores a continuation by its exact log-likelihood. A diffusion model scores it
+with the Monte-Carlo likelihood bound of LLaDA. This is exact for one-token continuations such as
+MMLU answer letters and an estimate otherwise.
+
+\begin{table}[t]
+  \caption{The four models. All have 28.3M non-embedding parameters. Training time is for 500M tokens
+  on one TPU v6e chip.}
+  \label{tab:models}
+  \centering
+  \begin{tabular}{llccc}
+    \toprule
+    Model & Objective & Loop & FLOPs/token & Training time \\
+    \midrule
+    Transformer (baseline) & left to right    & 1 & 420M & 17 min \\
+    Looped                 & left to right    & 2 & 609M & 28 min \\
+    Diffusion              & masked diffusion & 1 & 420M & 22 min \\
+    Looped diffusion       & masked diffusion & 2 & 609M & 33 min \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Training}
+
+The training recipe is the same for all four models, because the project is a controlled comparison:
+AdamW ($\beta=(0.9,0.95)$, weight decay 0.1 on weight matrices), learning rate $6\times10^{-4}$ with
+1{,}000 warmup steps and cosine decay to $6\times10^{-5}$, gradient clipping at 1.0, batches of 64
+windows of 512 tokens, bfloat16 activations and seed 0. Each model sees 500M tokens, which is about
+one pass over the 474M-token training split. Batches are random windows of the corpus, in which each
+story is followed by an end-of-text token. We train on one TPU v6e chip. Sessions on the course
+platform can be stopped at any time, so the training script saves a checkpoint every ten minutes and
+resumes from it.
+
+\subsection{Evaluation}
+
+\paragraph{Reference models.} We evaluate the seven released TinyStories checkpoints (1M, 3M, 8M, 28M,
+33M, and the one-layer 21M and two-layer 33M models) and two API models, Gemini 3.8 Flash and Gemini 4
+Argon, through the course endpoint.
+
+\paragraph{Benchmarks.} MMLU, BLiMP, HellaSwag, PIQA, ARC-Easy and LAMBADA are run zero-shot with
+\texttt{lm-evaluation-harness}. The TinyStories checkpoints run through the harness directly. Our
+models are wrapped as a harness model whose tokenization of context and continuation mirrors the
+harness's own Hugging Face wrapper, so both groups see the same prompts. Diffusion models use 16
+Monte-Carlo samples per answer. Gemini does not expose token probabilities, so it answers MMLU by
+letter on a fixed subset of 1{,}140 questions (20 per subject). The two protocols differ, and we
+report Gemini as a reference point and not as a like-for-like comparison.
+
+\paragraph{Validation loss.} Training logs the loss on 20 fixed validation batches. We compute the loss
+of the TinyStories checkpoints on the same 20 batches.
+
+\paragraph{Completion tests.} The TinyStories paper probes factual knowledge, reasoning and context
+tracking with 24 prompts (its Figs.~9--11) and labels each completion by hand. We generate greedy
+completions for the same prompts with all eleven local models and have Gemini 4 Argon label each one
+as success, partial or failure. The judge does not see which model wrote the completion.
+
+\paragraph{Memorization.} Following Sec.~4.4.1 of the paper, we cut 100 training stories after 40\% of
+their words, let each model complete them greedily, and measure word $n$-gram overlap with the real
+ending, with the model's other completions and with the closest training story, and how often each
+generated $n$-gram occurs in the training corpus.
+
+\section{Experiments}
+
+\subsection{Training and validation loss}
+
+Figure~\ref{fig:loss} (left) shows validation loss during training. The baseline transformer ends at
+1.36 nats per token and the looped transformer at 1.33. The released TinyStories-33M checkpoint has a
+loss of 1.46 on the same batches (1.46 for the 28M model, 1.67 for 8M and 2.33 for 1M). Our baseline
+is therefore at least at the level of the released model on this measure. The comparison slightly
+favors our models: the batches are random 512-token windows that start in the middle of stories, which
+is how our models were trained and may not be how the checkpoints were trained.
+
+The diffusion models end at 2.03 and, with looping, at 1.95. These are upper bounds, so the true gap
+to the left-to-right models is smaller than the curves suggest, but the benchmarks below show that a
+real gap remains. Looping lowers the diffusion bound by 0.08 and the left-to-right loss by 0.03.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.38\linewidth]{loss.png}\hfill
+  \includegraphics[width=0.60\linewidth]{mmlu_scale.png}
+  \caption{Left: validation loss of our four models on 20 fixed batches. The dashed line is the
+  released TinyStories-33M checkpoint on the same batches. Diffusion values are upper bounds. Right:
+  MMLU accuracy of all models. The dashed line is chance (25\%).}
+  \label{fig:loss}
+\end{figure}
+
+\subsection{Benchmarks}
+
+\begin{table}[t]
+  \caption{Zero-shot accuracy (\%) and validation loss (nats per token; $\le$ marks an upper bound).
+  Gemini answers MMLU by letter on a 1{,}140-question subset. Chance is 25\% for MMLU, HellaSwag and
+  ARC-Easy and 50\% for BLiMP and PIQA.}
+  \label{tab:results}
+  \centering
+  \small
+  \begin{tabular}{lccccccc}
+    \toprule
+    Model & Val.\ loss & MMLU & BLiMP & HellaSwag & PIQA & ARC-Easy & LAMBADA \\
+    \midrule
+    TS-1M            & 2.33 & 23.9 & 59.9 & 25.1 & 53.1 & 26.4 & 4.0 \\
+    TS-3M            & 1.89 & 23.3 & 59.9 & 25.9 & 54.0 & 27.6 & 8.4 \\
+    TS-8M            & 1.67 & 23.8 & 61.5 & 26.8 & 54.1 & 28.5 & 12.0 \\
+    TS-28M           & 1.46 & 23.2 & 62.0 & 27.1 & 53.9 & 28.1 & 14.6 \\
+    TS-33M           & 1.46 & 24.5 & 64.3 & 26.9 & 54.9 & 27.4 & 11.7 \\
+    TS-1Layer-21M    & 1.87 & 25.1 & 63.1 & 26.8 & 55.4 & 28.1 & 6.2 \\
+    TS-2Layers-33M   & 1.56 & 23.5 & 65.3 & 27.3 & 55.9 & 29.3 & 14.8 \\
+    \midrule
+    Transformer (ours) & 1.36 & 23.3 & 62.4 & 26.7 & 55.3 & 27.8 & 11.8 \\
+    Looped             & 1.33 & 23.2 & 63.4 & 26.6 & 55.6 & 27.3 & 11.5 \\
+    Diffusion          & $\le$2.03 & 25.0 & 55.8 & 26.1 & 51.1 & 27.5 & 8.3 \\
+    Looped diffusion   & $\le$1.95 & 23.7 & 56.2 & 26.3 & 50.7 & 27.4 & 8.4 \\
+    \midrule
+    Gemini 3.8 Flash & -- & 93.8 & -- & -- & -- & -- & -- \\
+    Gemini 4 Argon   & -- & 94.6 & -- & -- & -- & -- & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:results} gives all results.
+
+\paragraph{Knowledge benchmarks do not separate tiny models.} Every model trained on TinyStories
+scores 23--25\% on MMLU, which is chance, from 1M to 33M parameters and for all four of our models
+(Figure~\ref{fig:loss}, right). HellaSwag and ARC-Easy stay within about four points of chance as
+well. This is expected: the corpus contains children's stories and no school knowledge. The two
+Gemini models score 93.8\% and 94.6\%. The scale therefore has two clusters and nothing in between.
+We did not evaluate mid-size open models, so we cannot say where between 33M parameters and Gemini
+MMLU accuracy starts to rise.
+
+\paragraph{Grammar and word prediction do.} BLiMP rises from 59.9\% at 1M to 64.3\% at 33M among the
+TinyStories checkpoints, and LAMBADA from 4.0\% to 11.7\%. Our baseline transformer scores 62.4\% on
+BLiMP and 11.8\% on LAMBADA, close to TinyStories-33M.
+
+\paragraph{Looping gives a small gain.} The looped transformer improves BLiMP by 1.0 point (63.4\%)
+and validation loss by 0.03 over the baseline, and is level with it on the other benchmarks. It costs
+1.45 times the FLOPs per token and 1.6 times the training time, with no extra parameters. We trained
+one seed per model, so we cannot say how much of a one-point difference is seed noise.
+
+\paragraph{Diffusion is behind at this size.} The diffusion model scores 55.8\% on BLiMP, 6.6 points
+below the baseline, 8.3\% on LAMBADA, and is at chance on PIQA (51.1\%), where the left-to-right
+models reach 55\%. Looping changes these numbers by less than half a point, although it lowers the
+diffusion loss more than it lowers the left-to-right loss. Part of the gap on multi-token benchmarks
+may come from scoring: the diffusion score is a 16-sample estimate of a bound, while the
+left-to-right score is exact.
+
+\subsection{Completion tests (TinyStories Figs.~9--11)}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.62\linewidth]{figs9_11.png}
+  \caption{Completion tests on the 24 prompts of TinyStories Figs.~9--11 (9 factual, 9 reasoning, 6
+  context-tracking). Each cell is one completion, labelled by Gemini 4 Argon without knowing the
+  model. The bottom row counts successes.}
+  \label{fig:grid}
+\end{figure}
+
+Figure~\ref{fig:grid} shows the labels. Among the TinyStories checkpoints, the number of successes
+grows with size, from 2 of 24 at 1M to 19 at 33M, and the one-layer 21M model (4) is far below the
+two-layer 33M model (14). This matches the trend the paper reports with hand labels. Our labels come
+from an LLM judge, so the counts are not directly comparable with the paper's figures.
+
+Our baseline succeeds on 11 prompts and the looped model on 12, which is the level of the 8M and 28M
+checkpoints (12 each) and below TinyStories-33M (19). The gap is largest on the reasoning prompts,
+where the baseline succeeds on 3 of 9 and TinyStories-33M on 6. So although our baseline matches
+TinyStories-33M in loss and on BLiMP, it is weaker on these prompts. We do not know the cause. Our
+models saw each training story about once, and we did not test whether longer training closes the
+gap. With 24 prompts, each prompt moves a count by one, so differences of one or two are not
+meaningful.
+
+The diffusion models succeed on 2 and 3 prompts, the level of the 1M checkpoint. Their stories are
+recognizable but contain repeated words and doubled punctuation, for example ``she knew to to always
+careful careful when playing outside''.
+
+\subsection{Memorization (TinyStories Figs.~14--17)}
+
+\begin{table}[t]
+  \caption{Memorization analysis on 100 story completions (means). R-2 is ROUGE-2 on word 2-grams. Real ending: the story's true
+  continuation. ``New 5-grams'' is the share of generated word 5-grams that never occur in the
+  training corpus.}
+  \label{tab:overlap}
+  \centering
+  \small
+  \begin{tabular}{lcccc}
+    \toprule
+    & R-2 precision & R-2 precision vs. & R-2 F vs.\ own & New \\
+    Model & vs.\ real ending & closest training story & other completions & 5-grams (\%) \\
+    \midrule
+    Real ending        & --   & 0.53 & 0.09 & 0 \\
+    TS-1M              & 0.14 & 0.50 & 0.25 & 17 \\
+    TS-33M             & 0.17 & 0.39 & 0.15 & 23 \\
+    Transformer (ours) & 0.16 & 0.40 & 0.15 & 19 \\
+    Looped             & 0.18 & 0.39 & 0.16 & 21 \\
+    Diffusion          & 0.13 & 0.36 & 0.17 & 54 \\
+    Looped diffusion   & 0.15 & 0.37 & 0.17 & 54 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:overlap} summarizes the overlap statistics; the histograms for all models are in the
+repository. As in the paper, the models do not copy. A completion shares 13--18\% of its 2-grams with
+the story's real ending. Its overlap with the closest training story (0.36--0.40 for the 33M models)
+is lower than the overlap of real endings with their closest other training story (0.53), which
+reflects how formulaic the corpus is. About a fifth of the 5-grams written by the left-to-right 33M
+models never occur in the training set. The 1M checkpoint repeats itself most: its completions
+overlap more with each other (0.25) than those of larger models (0.15).
+
+The diffusion models produce far more unseen 5-grams (54\%). We do not read this as more creativity.
+The broken phrases noted above also produce 5-grams that are not in the corpus, and already 4\% of
+their 2-grams are unseen, against 0.2\% for the baseline.
+
+\subsection{Demo}
+
+A Gradio app shows, for one story prompt, the stories written by all eleven local models and the two
+Gemini models side by side. The outputs for twelve prompts are cached in the repository, so the demo
+runs on a laptop without a TPU or network access.
+
+\section{Discussion and limitations}
+
+At 33M parameters and one pass over TinyStories, the plain left-to-right transformer is the best of
+the four designs for its cost. Applying its blocks twice is a cheap way to add depth: parameters stay
+the same and loss and BLiMP improve a little. Masked diffusion gives up six to seven BLiMP points and
+most of the completion tests. Looping helps the diffusion loss more than the left-to-right loss, but
+this does not show up in the benchmarks.
+
+The study has clear limits. Each model was trained once, with one seed and a recipe tuned for none of
+them in particular, so small differences may not be reliable. The completion tests use 24 prompts and
+an LLM judge; we prepared a 30-row sample for a human check of the judge but did not complete it. The
+diffusion models are scored with a sampled bound and generate with a fixed 64 steps; we did not sweep
+the number of steps, and we did not test more loops at test time than in training. The demo runs
+locally and is not hosted. The optional extensions in our proposal (a state-space model, quantization
+and top-$K$ token filtering) were not done.
+
+\section{Conclusion}
+
+We trained a transformer, a looped transformer, a masked diffusion model and a looped diffusion model
+at the size of TinyStories-33M under one recipe and evaluated them with the released TinyStories
+checkpoints and two Gemini models. The baseline reproduces the released 33M model in loss and grammar
+but not fully on the paper's completion tests. Looping gives a small gain for 1.45 times the compute.
+Masked diffusion trails in every measure except MMLU, where all tiny models are at chance. Code,
+results and the demo are at \url{https://github.com/TzJ2006/ECE661-Final-Project-Nano-LLM}.
+
+\begin{thebibliography}{99}
+\small
+\bibitem{tinystories} R.~Eldan and Y.~Li. TinyStories: How small can language models be and still speak coherent English? \emph{arXiv:2305.07759}, 2023.
+\bibitem{mdlm} S.~Sahoo, M.~Arriola, Y.~Schiff, A.~Gokaslan, E.~Marroquin, J.~Chiu, A.~Rush, and V.~Kuleshov. Simple and effective masked diffusion language models. In \emph{NeurIPS}, 2024.
+\bibitem{llada} S.~Nie, F.~Zhu, Z.~You, X.~Zhang, J.~Ou, J.~Hu, J.~Zhou, Y.~Lin, J.-R.~Wen, and C.~Li. Large language diffusion models. \emph{arXiv:2502.09992}, 2025.
+\bibitem{universal} M.~Dehghani, S.~Gouws, O.~Vinyals, J.~Uszkoreit, and {\L}.~Kaiser. Universal transformers. In \emph{ICLR}, 2019.
+\bibitem{looped} N.~Saunshi, N.~Dikkala, Z.~Li, S.~Kumar, and S.~Reddi. Reasoning with latent thoughts: On the power of looped transformers. In \emph{ICLR}, 2025.
+\bibitem{phi1} S.~Gunasekar et al. Textbooks are all you need. \emph{arXiv:2306.11644}, 2023.
+\bibitem{mobilellm} Z.~Liu et al. MobileLLM: Optimizing sub-billion parameter language models for on-device use cases. In \emph{ICML}, 2024.
+\bibitem{mmlu} D.~Hendrycks, C.~Burns, S.~Basart, A.~Zou, M.~Mazeika, D.~Song, and J.~Steinhardt. Measuring massive multitask language understanding. In \emph{ICLR}, 2021.
+\bibitem{blimp} A.~Warstadt, A.~Parrish, H.~Liu, A.~Mohananey, W.~Peng, S.-F.~Wang, and S.~Bowman. BLiMP: The benchmark of linguistic minimal pairs for English. \emph{TACL}, 8:377--392, 2020.
+\bibitem{harness} EleutherAI. lm-evaluation-harness. \url{https://github.com/EleutherAI/lm-evaluation-harness}.
+\end{thebibliography}
+
+\end{document}

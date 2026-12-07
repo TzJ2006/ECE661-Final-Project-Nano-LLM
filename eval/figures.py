@@ -86,6 +86,10 @@ def loss_curves():
             v = [json.loads(l) for l in open(f) if '"val"' in l][1:]  # skip the untrained step-0 point
             ax.plot([r["tokens"] / 1e6 for r in v], [r["val"] for r in v], lw=2, color=c,
                     label=f"{LABEL[m]} ({v[-1]['val']:.2f})")
+    f = f"{R}/ts_val_loss.json"  # from eval.ts_val_loss: same 20 validation batches
+    if os.path.exists(f):
+        ts = json.load(open(f))["33M"]
+        ax.axhline(ts, ls="--", lw=1, color="gray", label=f"TinyStories-33M checkpoint ({ts:.2f})")
     ax.set_xlabel("training tokens (M)"); ax.set_ylabel("validation loss (nats/token)")
     ax.set_title("Validation loss (diffusion: upper bound on NLL)", fontsize=10, loc="left")
     ax.legend(frameon=False); fig.tight_layout(); fig.savefig(f"{FIG}/loss.png", dpi=200); plt.close(fig)

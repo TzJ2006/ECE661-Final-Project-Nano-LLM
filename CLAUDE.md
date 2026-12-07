@@ -39,6 +39,7 @@ python app.py --build --ckpt ~/project/ckpt    # demo stories from local models
 python -m eval.gemini_mmlu --limit 20    # trial, then without --limit
 python -m eval.label_figs9_11 --limit 10 # Gemini judge for Figs 9-11, then without --limit
 python app.py --build --gemini
+python -m eval.ts_val_loss --data data   # TinyStories checkpoints on train.py's 20 validation batches (CPU)
 python -m eval.figures                   # all figures + results/summary.md from results/ only
 python app.py                            # serve the demo from results/demo_cache.json
 ```

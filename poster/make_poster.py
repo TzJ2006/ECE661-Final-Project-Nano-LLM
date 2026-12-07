@@ -130,29 +130,20 @@ c.head("Contributions")
 c.bullets([
     "A controlled 2×2 comparison at TinyStories-33M size: {left-to-right, masked diffusion} × "
     "{4 blocks, 4 blocks applied twice}, with the same data, tokenizer, training recipe and 500M-token budget.",
-    "One JAX/Flax codebase on a single Cloud TPU v6e chip; each model trains in 17–33 minutes.",
     "One evaluation for every tier: 7 TinyStories checkpoints, our 4 models and 2 Gemini models on MMLU; "
     "5 more benchmarks for local models.",
     "A replication of the TinyStories completion tests (Figs 9–11) and memorization analysis "
     "(Figs 14–17), extended to our models.",
-    "A demo that shows stories from all 13 models side by side for one prompt.",
 ])
 c.gap()
 c.head("Method", "One model, two switches")
-c.para("All four models share LLaMA-style blocks (RoPE, RMSNorm, SwiGLU; width 768, 4 blocks, 12 heads): "
-       "28.3M non-embedding parameters, as in TinyStories-33M. GPT-2 BPE tokenizer, context 512. Same recipe "
-       "for all four: AdamW, 500M training tokens (about one pass over TinyStories), one seed.")
-c.para([("loop. ", True), ("The 4-block stack is applied once or twice with shared weights, so parameters stay "
-                           "equal and only compute grows.", False)])
-c.para([("objective. ", True), ("Causal next-token loss, or masked diffusion (MDLM [2]): mask each token with "
-                                "probability t ~ U(0, 1), predict the masked tokens with bidirectional attention, "
-                                "weight the loss by 1/t. Sampling starts fully masked and commits the most "
-                                "confident tokens over 64 steps (LLaDA [3]).", False)])
-c.table([["Model", "Objective", "Loop", "FLOPs/token", "Train time"],
-         ["Transformer", "left-to-right", "1", "420M", "17 min"],
-         ["Looped", "left-to-right", "2", "609M", "28 min"],
-         ["Diffusion", "masked diffusion", "1", "420M", "22 min"],
-         ["Looped diffusion", "masked diffusion", "2", "609M", "33 min"]], [1.25, 1.2, 0.5, 0.9, 0.8])
+c.pic("architecture.png", w=2.5)
+c.para("Width 768, 28.3M non-embedding parameters, as in TinyStories-33M. Same recipe for all four: "
+       "AdamW, 500M tokens (about one pass), context 512, one seed.")
+c.para("Diffusion (MDLM [2]): mask each token with probability t ~ U(0, 1), weight the loss by 1/t; "
+       "sample by unmasking the most confident tokens over 64 steps (LLaDA [3]).")
+c.para("Looping costs 1.45× the FLOPs per token (609M vs 420M). Each model trains in 17–33 minutes "
+       "on one Cloud TPU v6e chip, from one JAX/Flax codebase.")
 bottoms = [c.y]
 
 # ---- column 2: results ----

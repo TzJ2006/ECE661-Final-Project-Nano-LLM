@@ -95,8 +95,9 @@ def loss_curves():
     ax.legend(frameon=False); fig.tight_layout(); fig.savefig(f"{FIG}/loss.png", dpi=200); plt.close(fig)
 
 
-def overlap():
-    f = f"{R}/overlap.json"
+def overlap(suffix=""):
+    """suffix "" = prompts from training stories, "_val" = from validation stories (eval.overlap --split)."""
+    f = f"{R}/overlap{suffix}.json"
     if not os.path.exists(f):
         return
     o = json.load(open(f))
@@ -113,7 +114,7 @@ def overlap():
             ax.hist(data[m], bins=20, range=rng, color=SERIES[1] if m in OURS else SERIES[0], edgecolor="white")
             ax.set_title(LABEL.get(m, m), fontsize=8); ax.tick_params(labelsize=7)
         fig.suptitle(title, fontsize=10, x=0.01, ha="left"); fig.tight_layout()
-        fig.savefig(f"{FIG}/{name}.png", dpi=200); plt.close(fig)
+        fig.savefig(f"{FIG}/{name}{suffix}.png", dpi=200); plt.close(fig)
 
 
 def figs9_11():
@@ -151,8 +152,53 @@ def figs9_11():
     fig.tight_layout(); fig.savefig(f"{FIG}/figs9_11.png", dpi=200); plt.close(fig)
 
 
+def architecture():
+    """Diagram of the shared network and its two switches (tinylm/model.py): loop and objective."""
+    from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+    LOOP, OBJ = SERIES[1], SERIES[0]  # one color per switch
+    fig, ax = plt.subplots(figsize=(5.6, 3.1))   # narrow, so the 9 pt labels stay readable in a poster column
+    ax.set_xlim(0, 14); ax.set_ylim(0, 6.5); ax.axis("off")
+
+    def box(x0, x1, y0, y1, s, edge=MUTED, face="white", **kw):
+        ax.add_patch(FancyBboxPatch((x0, y0), x1 - x0, y1 - y0, boxstyle="round,pad=0,rounding_size=0.12",
+                                    fc=face, ec=edge, lw=1.2))
+        ax.text((x0 + x1) / 2, (y0 + y1) / 2, s, ha="center", va="center", **{"fontsize": 9, **kw})
+
+    def arrow(a, b, color=MUTED, **kw):
+        ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=10, color=color, lw=1.2, **kw))
+
+    y0, y1, ym = 3.2, 4.2, 3.7
+    box(0.1, 1.3, y0, y1, "Token\nids")
+    box(1.6, 3.3, y0, y1, "Embed\nd = 768")
+    box(3.7, 10.4, 2.9, 5.0, "", edge=LOOP, face="#fdf1ea")                      # the looped stack
+    ax.text(7.05, 4.62, "4 blocks, 12 heads, residuals", ha="center", va="center", fontsize=9)
+    inner = [(3.9, 4.9, "RMS\nNorm", MUTED), (5.15, 6.85, "Attention\n+ RoPE", OBJ),
+             (7.1, 8.1, "RMS\nNorm", MUTED), (8.35, 10.2, "SwiGLU\nFFN", MUTED)]
+    for x0, x1, s, e in inner:
+        box(x0, x1, y0, y1, s, edge=e, face="#eaf2fc" if e == OBJ else "white")
+    box(10.8, 11.8, y0, y1, "RMS\nNorm")
+    box(12.05, 13.9, y0, y1, "Output\nhead (tied)")
+    for a, b in [(1.3, 1.6), (3.3, 3.9), (4.9, 5.15), (6.85, 7.1), (8.1, 8.35), (10.2, 10.8), (11.8, 12.05)]:
+        arrow((a, ym), (b, ym))
+    # switch 1: apply the same stack again
+    arrow((10.1, 5.0), (4.0, 5.0), color=LOOP, connectionstyle="arc3,rad=0.22")
+    ax.text(7.05, 6.1, "loop: the same 4 blocks are applied 1× (Transformer, Diffusion)\n"
+                       "or 2× (Looped, Looped diffusion)", ha="center", va="center", fontsize=9, color=LOOP)
+    # switch 2: attention mask and loss
+    for x0, x1, name, s in [(0.1, 6.8, "left to right", "causal attention mask\npredict the next token\n"
+                                                        "Once upon a  →  upon a time"),
+                            (7.2, 13.9, "masked diffusion", "attention in both directions\npredict the masked "
+                                                            "tokens\nOnce [M] a [M]  →  Once upon a time")]:
+        box(x0, x1, 0.1, 2.15, "\n" + s, edge=OBJ, face="#eaf2fc")
+        ax.text((x0 + x1) / 2, 1.83, name, ha="center", va="center", fontsize=9, fontweight="bold")
+        arrow((6.0, y0), ((x0 + x1) / 2, 2.15), color=OBJ)
+    ax.text(6.0, 2.62, "objective", ha="center", va="center", fontsize=9, color=OBJ,
+            bbox=dict(fc="white", ec="none", pad=1.5))
+    fig.tight_layout(pad=0.2); fig.savefig(f"{FIG}/architecture.png", dpi=300); plt.close(fig)
+
+
 if __name__ == "__main__":
     os.makedirs(FIG, exist_ok=True)
     h, g = harness(), gemini()
-    headline(h, g); table(h, g); loss_curves(); overlap(); figs9_11()
+    headline(h, g); table(h, g); loss_curves(); overlap(); overlap("_val"); figs9_11(); architecture()
     print(open(f"{R}/summary.md").read())

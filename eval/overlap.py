@@ -1,6 +1,6 @@
 """TinyStories Sec 4.4.1 (Figs 14-17): are fluent completions copied from the training data?
 
-100 random training stories are cut after 40% of their words; each model completes the prefix
+100 random stories (--split train, the default, or validation) are cut after 40% of their words; each model completes the prefix
 greedily. With word k-gram sets G_k and precision R_kp(A, B) = |G_k(A) & G_k(B)| / |G_k(A)|:
   Fig 14  s_i = R_2p(T_i, T'_i)              completion vs the story's real ending
   Fig 15  r_i = max_j!=i R_2F(T_i, T_j)      completion vs the model's other completions (F-measure)
@@ -10,6 +10,7 @@ greedily. With word k-gram sets G_k and precision R_kp(A, B) = |G_k(A) & G_k(B)|
 ponytail: k-grams are counted as sets of lowercase words; the paper does not state its choice.
 
 python -m eval.overlap --ckpt ~/project/ckpt --out results/overlap.json
+python -m eval.overlap --ckpt ~/project/ckpt --split validation --out results/overlap_val.json
 """
 import argparse, json, os, re
 from multiprocessing import Pool
@@ -108,14 +109,18 @@ if __name__ == "__main__":
     ap.add_argument("--models", help="comma list, default: every available model")
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--out", default="results/overlap.json")
+    ap.add_argument("--split", choices=["train", "validation"], default="train",
+                    help="where the 100 prompt stories come from; overlap is always measured against train")
     ap.add_argument("--corpus_limit", type=int, help="first N training stories only, for a quick check")
     a = ap.parse_args()
 
     from datasets import load_dataset
     corpus = load_dataset("roneneldan/TinyStories", split="train")["text"][:a.corpus_limit]
     rng = np.random.default_rng(0)
-    src = [int(i) for i in rng.choice(len(corpus), 4 * a.n, replace=False) if len(words(corpus[i])) >= 30][:a.n]
-    prefixes, endings = zip(*(cut(corpus[i]) for i in src))
+    pool = corpus if a.split == "train" else load_dataset("roneneldan/TinyStories", split="validation")["text"]
+    src = [int(i) for i in rng.choice(len(pool), 4 * a.n, replace=False) if len(words(pool[i])) >= 30][:a.n]
+    prefixes, endings = zip(*(cut(pool[i]) for i in src))
+    own = src if a.split == "train" else [-1] * len(src)  # validation stories are not in the corpus
 
     gen_path = a.out.replace(".json", "_completions.json")
     gens = json.load(open(gen_path)) if os.path.exists(gen_path) else {}
@@ -136,7 +141,7 @@ if __name__ == "__main__":
         if m != "original":
             res["fig14"][m] = [prec(g, e) for g, e in zip(g2, end2)]
         res["fig15"][m] = [max(f1(g, h) for j, h in enumerate(g2) if j != i) for i, g in enumerate(g2)]
-    stats = corpus_stats(corpus, comps, src)
+    stats = corpus_stats(corpus, comps, own)
     res["fig16"], res["fig17"] = stats["freq"], stats["closest"]
     json.dump(res, open(a.out, "w"))
     for m in comps:

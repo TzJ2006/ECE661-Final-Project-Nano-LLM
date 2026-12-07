@@ -12,7 +12,7 @@
 \usepackage{graphicx}
 \graphicspath{{../results/figures/}}
 
-\title{Tiny Language Models: Transformer, Looped and\\Masked-Diffusion LMs at 33M Parameters}
+\title{One Model, Two Switches: A Controlled 2$\times$2\\Comparison of Tiny Language Models}
 
 \author{
   Thomas Tang \qquad Michael Wang \\[2pt]
@@ -173,7 +173,7 @@ tracking with 24 prompts (its Figs.~9--11) and labels each completion by hand. W
 completions for the same prompts with all eleven local models and have Gemini 4 Argon label each one
 as success, partial or failure. The judge does not see which model wrote the completion.
 
-\paragraph{Memorization.} Following Sec.~4.4.1 of the paper, we cut 100 training stories after 40\% of
+\paragraph{Memorization.} Following Sec.~4.4.1 of the paper, we cut 100 training stories and, separately, 100 validation stories after 40\% of
 their words, let each model complete them greedily, and measure word $n$-gram overlap with the real
 ending, with the model's other completions and with the closest training story, and how often each
 generated $n$-gram occurs in the training corpus.
@@ -286,9 +286,9 @@ careful careful when playing outside''.
 \subsection{Memorization (TinyStories Figs.~14--17)}
 
 \begin{table}[t]
-  \caption{Memorization analysis on 100 story completions (means). R-2 is ROUGE-2 on word 2-grams. Real ending: the story's true
-  continuation. ``New 5-grams'' is the share of generated word 5-grams that never occur in the
-  training corpus.}
+  \caption{Memorization analysis (means over 100 completions). Each cell is training prompts / validation
+  prompts. R-2 is ROUGE-2 on word 2-grams. Real ending: the story's true continuation. ``New 5-grams''
+  is the share of word 5-grams that never occur in the training corpus.}
   \label{tab:overlap}
   \centering
   \small
@@ -297,24 +297,25 @@ careful careful when playing outside''.
     & R-2 precision & R-2 precision vs. & R-2 F vs.\ own & New \\
     Model & vs.\ real ending & closest training story & other completions & 5-grams (\%) \\
     \midrule
-    Real ending        & --   & 0.53 & 0.09 & 0 \\
-    TS-1M              & 0.14 & 0.50 & 0.25 & 17 \\
-    TS-33M             & 0.17 & 0.39 & 0.15 & 23 \\
-    Transformer (ours) & 0.16 & 0.40 & 0.15 & 19 \\
-    Looped             & 0.18 & 0.39 & 0.16 & 21 \\
-    Diffusion          & 0.13 & 0.36 & 0.17 & 54 \\
-    Looped diffusion   & 0.15 & 0.37 & 0.17 & 54 \\
+    Real ending        & --          & 0.53 / 0.51 & 0.09 / 0.09 & 0 / 28 \\
+    TS-1M              & 0.13 / 0.14 & 0.50 / 0.50 & 0.25 / 0.26 & 17 / 18 \\
+    TS-33M             & 0.17 / 0.17 & 0.39 / 0.37 & 0.15 / 0.13 & 23 / 27 \\
+    Transformer (ours) & 0.16 / 0.17 & 0.40 / 0.39 & 0.15 / 0.16 & 19 / 23 \\
+    Looped             & 0.18 / 0.17 & 0.39 / 0.39 & 0.15 / 0.15 & 21 / 25 \\
+    Diffusion          & 0.13 / 0.13 & 0.36 / 0.35 & 0.17 / 0.17 & 54 / 54 \\
+    Looped diffusion   & 0.14 / 0.15 & 0.37 / 0.36 & 0.17 / 0.17 & 54 / 55 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-Table~\ref{tab:overlap} summarizes the overlap statistics; the histograms for all models are in the
-repository. As in the paper, the models do not copy. A completion shares 13--18\% of its 2-grams with
-the story's real ending. Its overlap with the closest training story (0.36--0.40 for the 33M models)
-is lower than the overlap of real endings with their closest other training story (0.53), which
-reflects how formulaic the corpus is. About a fifth of the 5-grams written by the left-to-right 33M
-models never occur in the training set. The 1M checkpoint repeats itself most: its completions
-overlap more with each other (0.25) than those of larger models (0.15).
+Table~\ref{tab:overlap} summarizes the overlap statistics for prompts from the training split and from
+the validation split; the histograms are in the repository. The two splits agree, and as in the paper
+the models do not copy. A completion shares 13--19\% of its 2-grams with the story's real ending. Its
+overlap with the closest training story (0.35--0.40 for the 33M models) is lower than that of real
+endings (0.51--0.53), which reflects how formulaic the corpus is. On validation prompts, 23--27\% of
+the 5-grams written by the left-to-right 33M models never occur in the training set, close to the
+28\% of real validation endings. The 1M checkpoint repeats itself most: its completions overlap more
+with each other (0.25) than those of larger models (0.15).
 
 The diffusion models produce far more unseen 5-grams (54\%). We do not read this as more creativity.
 The broken phrases noted above also produce 5-grams that are not in the corpus, and already 4\% of
@@ -338,7 +339,6 @@ gain. Masked diffusion gives up six to seven BLiMP points and most of the comple
 The study has clear limits. Each model was trained once, with one seed and a recipe tuned for none of
 them in particular, so small differences may not be reliable. The completion tests use 24 prompts and
 an LLM judge; we prepared a 30-row sample for a human check of the judge but did not complete it. The
-memorization analysis uses training stories only; we did not repeat it on the validation split. The
 diffusion models are scored with a sampled bound and generate with a fixed 64 steps; we did not sweep
 the number of steps, and we did not test more loops at test time than in training. The demo runs
 locally and is not hosted. The optional extensions in our proposal (a state-space model, quantization

@@ -115,7 +115,8 @@ class Col:
 
 # ---- header ----
 text(0.29, 0.2, 4.9, 0.45, ["One Model, Two Switches: A Controlled 2×2 Comparison of Tiny Language Models"], TITLE)
-text(5.45, 0.2, 2.6, 0.3, ["Thomas Tang, Michael Wang", "ECE 661, Fall 2026 · Group 24 · Topic 9"], BODY)
+text(5.45, 0.2, 2.6, 0.3, ["Thomas Tang, Michael Wang", "ECE 661, Fall 2026 · Group 24 · Topic 9",
+                            "github.com/TzJ2006/ECE661-Final-Project-Nano-LLM"], BODY)
 
 # ---- column 1: motivation, contributions, method ----
 c = Col(0)
@@ -187,9 +188,10 @@ c.gap()
 c.head("Replicating TinyStories Figs 9–17")
 c.pic("figs9_11.png", w=1.62, caption="24 factual, reasoning and context-tracking prompts from the paper. "
                                       "Columns: 7 TinyStories checkpoints, then our 4 models. Labels by Gemini 4 Argon, blind to the model.")
-c.para("Memorization (100 stories): completions share fewer 2-grams with their closest training story "
-       "(0.36–0.40) than real story endings do (0.53). 19% of our transformer's 5-grams never occur in the "
-       "training set; for diffusion it is 54%, partly because its text has more repeated words and broken phrases.")
+c.para("Memorization (100 training and 100 validation stories): completions share fewer 2-grams with "
+       "their closest training story (0.35–0.40) than real endings do (0.51–0.53). On validation prompts, "
+       "23% of our transformer's 5-grams never occur in the training set; real endings: 28%; diffusion: "
+       "54%, partly from repeated words and broken phrases.")
 c.gap(0.04)
 text(c.x, c.y, c.w, 0.1, ["References"], BODY, bold=True); c.y += 0.12
 text(c.x, c.y, c.w, 0.4, [

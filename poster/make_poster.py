@@ -93,8 +93,7 @@ class Col:
             h = n_lines(caption, self.w, CAP) * CAP * 1.2 / 72
             text(self.x, self.y, self.w, h, [caption], CAP, color=GRAY); self.y += h + 0.06
 
-    def table(self, rows, widths, bold_rows=(0,)):
-        rh = 0.105
+    def table(self, rows, widths, bold_rows=(0,), size=5, rh=0.105):
         t = slide.shapes.add_table(len(rows), len(rows[0]), Inches(self.x), Inches(self.y),
                                    Inches(self.w), Inches(rh * len(rows))).table
         # plain "No Style, No Grid" instead of PowerPoint's blue banded default
@@ -107,7 +106,7 @@ class Col:
                 c = t.cell(i, j)
                 c.margin_left = c.margin_right = Inches(0.03); c.margin_top = c.margin_bottom = Inches(0.01)
                 r = c.text_frame.paragraphs[0].add_run()
-                r.text, r.font.size, r.font.name, r.font.bold = str(v), Pt(5), "Arial", i in bold_rows
+                r.text, r.font.size, r.font.name, r.font.bold = str(v), Pt(size), "Arial", i in bold_rows or j == 0 and size > 5
         self.y += rh * len(rows) + 0.07
 
     def gap(self, h=0.05):
@@ -115,7 +114,7 @@ class Col:
 
 
 # ---- header ----
-text(0.29, 0.2, 4.9, 0.45, ["Tiny Language Models: Transformer, Looped and Masked-Diffusion LMs at 33M Parameters"], TITLE)
+text(0.29, 0.2, 4.9, 0.45, ["One Model, Two Switches: A Controlled 2×2 Comparison of Tiny Language Models"], TITLE)
 text(5.45, 0.2, 2.6, 0.3, ["Thomas Tang, Michael Wang", "ECE 661, Fall 2026 · Group 24 · Topic 9"], BODY)
 
 # ---- column 1: motivation, contributions, method ----
@@ -124,19 +123,19 @@ c.head("Motivation")
 c.para("TinyStories [1] showed that transformers with 1–33M parameters can write coherent children's stories. "
        "But every TinyStories model is a left-to-right transformer. Masked diffusion LMs [2, 3] and looped "
        "(weight-shared) transformers [4, 5] have mostly been tested at far larger sizes. "
-       "At a fixed 33M budget, does it help to change how text is generated, or how depth is obtained?")
+       "At a fixed 33M budget, what is each choice worth: how text is generated, and how depth is obtained?")
 c.gap()
 c.head("Contributions")
 c.bullets([
     "A controlled 2×2 comparison at TinyStories-33M size: {left-to-right, masked diffusion} × "
-    "{4 blocks, 4 blocks applied twice}, with the same data, tokenizer, training recipe and 500M-token budget.",
+    "{4 blocks, 4 blocks applied twice}. Everything else is shared, so each difference comes from one switch.",
     "One evaluation for every tier: 7 TinyStories checkpoints, our 4 models and 2 Gemini models on MMLU; "
     "5 more benchmarks for local models.",
     "A replication of the TinyStories completion tests (Figs 9–11) and memorization analysis "
     "(Figs 14–17), extended to our models.",
 ])
 c.gap()
-c.head("Method", "One model, two switches")
+c.head("Method", "Everything is identical except two switches")
 c.pic("architecture.png", w=2.5)
 c.para("Width 768, 28.3M non-embedding parameters, as in TinyStories-33M. Same recipe for all four: "
        "AdamW, 500M tokens (about one pass), context 512, one seed.")
@@ -148,23 +147,26 @@ bottoms = [c.y]
 
 # ---- column 2: results ----
 c = Col(1)
-c.head("Results", "Looping helps a little; diffusion trails at this size")
-c.pic("loss.png", w=2.1, caption="Validation loss on the same 20 batches. Dashed line: the released TinyStories-33M "
-                                  "checkpoint. Diffusion values are upper bounds on the negative log-likelihood.")
+c.head("Results", "The 2×2: what each switch is worth")
+c.table([["Loss / BLiMP", "4 blocks", "Looped (×2)", "Looping adds"],
+         ["Left to right", "1.36 / 62.4", "1.33 / 63.4", "−0.03 / +1.0"],
+         ["Diffusion", "≤ 2.03 / 55.8", "≤ 1.95 / 56.2", "−0.08 / +0.4"],
+         ["Diffusion adds", "+0.67 / −6.6", "+0.62 / −7.2", ""]], [1.2, 1, 1, 1], size=6, rh=0.13)
+c.bullets([
+    "Looping: a small gain for 1.45× the compute. It helps diffusion's loss more (−0.08) than "
+    "the left-to-right model's (−0.03).",
+    "Diffusion: 6–7 BLiMP points behind, and 2–3 of 24 judged completions pass against 11–12.",
+    "Our transformer is at the level of TinyStories-33M: lower validation loss (1.36 vs 1.46), similar "
+    "BLiMP and LAMBADA, but fewer completions pass (11 vs 19).",
+])
+c.pic("loss.png", w=1.5, caption="Validation loss on the same 20 batches. Dashed line: the released TinyStories-33M "
+                                   "checkpoint. Diffusion values are upper bounds on the negative log-likelihood.")
 c.table([["Model", "Val loss", "BLiMP", "LAMBADA", "MMLU", "Figs 9–11"],
          ["TinyStories-33M [1]", "1.46", "64.3", "11.7", "24.5", "19"],
          ["Transformer (ours)", "1.36", "62.4", "11.8", "23.3", "11"],
          ["Looped", "1.33", "63.4", "11.5", "23.2", "12"],
          ["Diffusion", "≤ 2.03", "55.8", "8.3", "25.0", "2"],
-         ["Looped diffusion", "≤ 1.95", "56.2", "8.4", "23.7", "3"],
-         ["Gemini 4 Argon", "–", "–", "–", "94.6", "–"]], [1.5, 0.7, 0.6, 0.8, 0.6, 1.1])
-c.bullets([
-    "Our transformer is at the level of TinyStories-33M: lower validation loss (1.36 vs 1.46) and similar "
-    "BLiMP and LAMBADA. It passes fewer of the 24 judged completions (11 vs 19).",
-    "Looping twice lowers loss by 0.03 and adds 1.0 BLiMP point for 1.45× the compute.",
-    "Diffusion is 6–7 BLiMP points behind and passes 2–3 completions. Looping helps its loss more "
-    "(−0.08) than it helps the left-to-right model (−0.03).",
-])
+         ["Looped diffusion", "≤ 1.95", "56.2", "8.4", "23.7", "3"]], [1.5, 0.7, 0.6, 0.8, 0.6, 1.1])
 c.gap()
 c.head("Conclusion")
 c.bullets([
@@ -177,7 +179,7 @@ bottoms.append(c.y)
 
 # ---- column 3: scale, replication, references ----
 c = Col(2)
-c.head("From 1M parameters to Gemini")
+c.head("One ruler from 1M parameters to Gemini")
 c.pic("mmlu_scale.png", w=2.5, caption="MMLU, zero-shot. Gemini answers by letter on a 1,140-question subset (20 per subject).")
 c.para("Every model trained on TinyStories is at chance on MMLU (23–25%); Gemini reaches 94–95%. "
        "BLiMP, LAMBADA and validation loss are what separate tiny models.")
